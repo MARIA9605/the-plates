@@ -22,6 +22,7 @@ interface ServiceDay {
   capacity: number;
   booked_meals: number;
   ordering_open: boolean;
+  is_holiday: boolean;
 }
 
 interface MenuItem {
@@ -51,6 +52,7 @@ interface Order {
   delivery_address: string | null;
   total_quantity: number;
   total_amount: number;
+  disposable_container: boolean;
   payment_status: 'pending' | 'paid';
   order_status: 'accepted' | 'cancelled';
   created_at: string;
@@ -108,6 +110,9 @@ export class App implements OnInit {
   confirmationCode = '';
   confirmationItems: MenuItem[] = [];
   confirmationTotal = 0;
+  confirmationHasDisposableContainer = false;
+  readonly disposableContainerFee = 10;
+  disposableContainerChoice: '' | 'yes' | 'no' = '';
   copyPaymentPhoneMessage = '';
   cancelOrderCode = '';
   cancelPhone = '';
@@ -128,6 +133,7 @@ export class App implements OnInit {
   capacityValue = 5;
   orderingOpen = false;
   savingCapacity = false;
+  savingHoliday = false;
   savingItemId = '';
   loginError = '';
   loginBusy = false;
@@ -153,6 +159,12 @@ export class App implements OnInit {
     return this.selectedItems.reduce((sum, item) => sum + (item.quantity ?? 0) * item.price, 0);
   }
 
+  get checkoutTotal(): number {
+    return (
+      this.orderTotal + (this.disposableContainerChoice === 'yes' ? this.disposableContainerFee : 0)
+    );
+  }
+
   get selectedItems(): MenuItem[] {
     return this.menuItems
       .map((item) => ({ ...item, quantity: this.quantities[item.id] ?? 0 }))
@@ -162,6 +174,7 @@ export class App implements OnInit {
   get orderingAvailable(): boolean {
     return Boolean(
       this.customerDay?.ordering_open &&
+      !this.customerDay.is_holiday &&
       this.menuItems.length > 0 &&
       this.remaining > 0 &&
       canOrderForServiceDay(this.customerDate),
@@ -171,6 +184,7 @@ export class App implements OnInit {
   get availabilityText(): string {
     if (!this.customerDate) return 'No day selected';
     if (!this.customerDay) return 'Not yet open';
+    if (this.customerDay.is_holiday) return 'Holiday';
     if (!this.customerDay.ordering_open) return 'Ordering closed';
     if (this.menuItems.length === 0) return 'Menu not published';
     if (!canOrderForServiceDay(this.customerDate)) return 'Orders closed';
@@ -182,6 +196,9 @@ export class App implements OnInit {
   }
 
   get closedMessage(): string {
+    if (this.customerDay?.is_holiday) {
+      return 'No service on this date because it is a holiday.';
+    }
     if (!canOrderForServiceDay(this.customerDate)) {
       return `Ordering closed at 9:00 PM on ${this.prettyDate(this.dayBefore(this.customerDate))}.`;
     }
@@ -192,6 +209,7 @@ export class App implements OnInit {
   }
 
   serviceDayStatus(entry: WeeklyMenuDay): string {
+    if (entry.day?.is_holiday) return 'Holiday';
     if (!entry.day || entry.items.length === 0) return 'Menu not published';
     if (!entry.day.ordering_open) return 'Not yet open';
     if (!canOrderForServiceDay(entry.service_date)) return 'Orders closed';
@@ -284,6 +302,7 @@ export class App implements OnInit {
 
   openCheckout(): void {
     this.checkoutError = '';
+    this.disposableContainerChoice = '';
     this.checkoutDialog.nativeElement.showModal();
   }
 
@@ -302,14 +321,19 @@ export class App implements OnInit {
       this.checkoutError = `Only ${this.remaining} ${this.remaining === 1 ? 'plate is' : 'plates are'} remaining for today. Please adjust your quantity to continue.`;
       return;
     }
+    if (!this.disposableContainerChoice) {
+      this.checkoutError = 'Please choose whether you need a disposable container.';
+      return;
+    }
 
     this.placingOrder = true;
     try {
       let orderCode: string;
       let total: number;
+      const disposableContainer = this.disposableContainerChoice === 'yes';
       if (DEMO) {
         orderCode = 'TP-DEMO-01';
-        total = this.orderTotal;
+        total = this.checkoutTotal;
         this.customerDay!.booked_meals += quantity;
       } else {
         const client = await getSupabaseClient();
@@ -322,6 +346,7 @@ export class App implements OnInit {
             menu_item_id: item.id,
             quantity: item.quantity,
           })),
+          p_disposable_container: disposableContainer,
         });
         if (result.error) throw result.error;
         const response = result.data as { order_code?: unknown; total_amount?: unknown } | null;
@@ -339,8 +364,10 @@ export class App implements OnInit {
       this.confirmationCode = orderCode;
       this.confirmationTotal = total;
       this.confirmationItems = this.selectedItems;
+      this.confirmationHasDisposableContainer = disposableContainer;
       this.checkoutDialog.nativeElement.close();
       form.reset();
+      this.disposableContainerChoice = '';
       this.confirmationDialog.nativeElement.showModal();
       if (DEMO) {
         this.quantities = {};
@@ -480,6 +507,7 @@ export class App implements OnInit {
           capacity: 5,
           booked_meals: 0,
           ordering_open: false,
+          is_holiday: false,
         };
         this.adminItems = menuResult.data ?? [];
       }
@@ -501,10 +529,15 @@ export class App implements OnInit {
       this.adminError = `Capacity cannot be lower than ${booked}, the number of plates already booked.`;
       return;
     }
+    if (this.adminDay.is_holiday && this.orderingOpen) {
+      this.adminError = 'Remove the holiday before opening ordering for this date.';
+      return;
+    }
     const values = {
       service_date: this.adminDate,
       capacity: this.capacityValue,
       ordering_open: this.orderingOpen,
+      is_holiday: this.adminDay.is_holiday,
     };
     this.adminError = '';
     this.savingCapacity = true;
@@ -521,6 +554,56 @@ export class App implements OnInit {
       this.adminError = error instanceof Error ? error.message : 'Could not save date settings.';
     } finally {
       this.savingCapacity = false;
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  async toggleHoliday(): Promise<void> {
+    if (!this.adminDay || this.savingHoliday) return;
+    const isHoliday = !this.adminDay.is_holiday;
+    const confirmation = isHoliday
+      ? `Mark ${this.prettyDate(this.adminDate)} as a holiday? This will cancel existing orders and release their plates.`
+      : `Remove the holiday from ${this.prettyDate(this.adminDate)}? Ordering will remain closed until you open it.`;
+    if (!window.confirm(confirmation)) return;
+
+    this.adminError = '';
+    this.savingHoliday = true;
+    try {
+      if (DEMO) {
+        this.adminDay = {
+          ...this.adminDay,
+          is_holiday: isHoliday,
+          ordering_open: false,
+          booked_meals: isHoliday ? 0 : this.adminDay.booked_meals,
+        };
+        if (isHoliday) {
+          this.orders = this.orders.map((order) =>
+            order.service_date === this.adminDate && order.order_status === 'accepted'
+              ? { ...order, order_status: 'cancelled' }
+              : order,
+          );
+        }
+      } else {
+        const client = await getSupabaseClient();
+        const { error } = await client.rpc('set_service_day_holiday', {
+          p_service_date: this.adminDate,
+          p_is_holiday: isHoliday,
+        });
+        if (error) throw error;
+      }
+
+      const refreshes: Promise<void>[] = [this.loadAdminDay(this.adminDate)];
+      if (this.ordersDate === this.adminDate) refreshes.push(this.loadOrders());
+      if (this.weekServiceDates.some((day) => day.value === this.adminDate)) {
+        refreshes.push(this.loadCustomer(this.customerDate));
+      }
+      await Promise.all(refreshes);
+    } catch (error) {
+      console.error(error);
+      this.adminError =
+        error instanceof Error ? error.message : 'Could not update the holiday setting.';
+    } finally {
+      this.savingHoliday = false;
       this.changeDetector.markForCheck();
     }
   }
@@ -557,6 +640,7 @@ export class App implements OnInit {
           service_date: this.adminDate,
           capacity: this.adminDay?.capacity ?? this.capacityValue,
           ordering_open: this.adminDay?.ordering_open ?? this.orderingOpen,
+          is_holiday: this.adminDay?.is_holiday ?? false,
         };
         const { error: dayError } = await client.from('service_days').upsert(dayValues);
         if (dayError) throw dayError;
@@ -695,6 +779,7 @@ export class App implements OnInit {
       'Total',
       'Payment',
       'Order status',
+      'Disposable container',
       'Created at',
     ];
     const rows = (data ?? []).map((order) =>
@@ -710,6 +795,7 @@ export class App implements OnInit {
         order.total_amount,
         order.payment_status,
         order.order_status,
+        order.disposable_container,
         order.created_at,
       ]
         .map((value) => `"${String(value).replaceAll('"', '""')}"`)
@@ -813,7 +899,13 @@ export class App implements OnInit {
   }
 
   private demoDay(date: string): ServiceDay {
-    return { service_date: date, capacity: 5, booked_meals: 0, ordering_open: true };
+    return {
+      service_date: date,
+      capacity: 5,
+      booked_meals: 0,
+      ordering_open: true,
+      is_holiday: false,
+    };
   }
 
   private demoItems(date: string): MenuItem[] {

@@ -391,6 +391,28 @@ textarea {
   margin-top: 14px;
   font-size: 13px;
 }
+.checkout-price-summary {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 6px;
+}
+.checkout-price-summary p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.checkout-price-summary .checkout-price-total {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.container-note {
+  margin: 14px 0 -8px;
+  font-size: 12px;
+}
 .success-mark {
   width: 46px;
   height: 46px;
@@ -524,6 +546,25 @@ textarea {
   display: flex;
   gap: 12px;
   margin: 19px 0;
+}
+.holiday-admin-control {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: #fff8e8;
+}
+.holiday-admin-control p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.holiday-admin-control .secondary-button {
+  flex: none;
 }
 .stat {
   flex: 1;
@@ -701,6 +742,10 @@ textarea {
   }
   .capacity-card {
     gap: 7px;
+  }
+  .holiday-admin-control {
+    align-items: stretch;
+    flex-direction: column;
   }
   .stat {
     padding: 10px;

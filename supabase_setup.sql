@@ -9,6 +9,7 @@ create table if not exists public.service_days (
   capacity integer not null default 5 check (capacity >= 0),
   booked_meals integer not null default 0 check (booked_meals >= 0),
   ordering_open boolean not null default false,
+  is_holiday boolean not null default false,
   created_at timestamptz not null default now(),
   check (capacity >= booked_meals),
   check (extract(dow from service_date) in (2, 3, 4))
@@ -31,6 +32,7 @@ create table if not exists public.orders (
   delivery_address text,
   total_quantity integer not null check(total_quantity > 0),
   total_amount numeric(10,2) not null check(total_amount > 0),
+  disposable_container boolean not null default false,
   payment_status text not null default 'pending' check(payment_status in ('pending', 'paid')),
   order_status text not null default 'accepted' check(order_status in ('accepted', 'cancelled')),
   created_at timestamptz not null default now()
@@ -82,7 +84,9 @@ security definer
 set search_path = public
 as $$ select exists(select 1 from kitchen_admins where user_id = auth.uid()) $$;
 
-create policy "public reads open dates" on public.service_days for select using (ordering_open = true);
+create policy "public reads open dates" on public.service_days for select using (
+  ordering_open = true or is_holiday = true
+);
 create policy "admins manage dates" on public.service_days for all using (is_kitchen_admin()) with check (is_kitchen_admin());
 create policy "public reads enabled menu" on public.menu_items for select using (
   enabled = true and exists(
@@ -95,12 +99,14 @@ create policy "admins read orders" on public.orders for select using (is_kitchen
 create policy "admins update orders" on public.orders for update using (is_kitchen_admin()) with check (is_kitchen_admin());
 create policy "admins read order items" on public.order_items for select using (is_kitchen_admin());
 
+drop function if exists public.place_meal_order(date, text, text, text, jsonb);
 create or replace function public.place_meal_order(
   p_service_date date,
   p_customer_name text,
   p_phone text,
   p_delivery_address text,
-  p_items jsonb
+  p_items jsonb,
+  p_disposable_container boolean
 )
 returns jsonb
 language plpgsql
@@ -117,8 +123,17 @@ declare
   code text;
   deadline timestamptz;
 begin
+  if p_disposable_container is null then
+    raise exception 'Choose whether you need a disposable container.';
+  end if;
   select * into d from service_days where service_date = p_service_date for update;
-  if not found or not d.ordering_open then
+  if not found then
+    raise exception 'Ordering is not open for this date.';
+  end if;
+  if d.is_holiday then
+    raise exception 'This service date is a holiday.';
+  end if;
+  if not d.ordering_open then
     raise exception 'Ordering is not open for this date.';
   end if;
   deadline := ((p_service_date - 1) + time '21:00') at time zone 'Asia/Kolkata';
@@ -142,6 +157,9 @@ begin
     qty := qty + (item->>'quantity')::integer;
     total := total + m.price * (item->>'quantity')::integer;
   end loop;
+  if p_disposable_container then
+    total := total + 10;
+  end if;
   if d.booked_meals + qty > d.capacity then
     raise exception 'Only % plate(s) are remaining for today. Please adjust your quantity to continue.',
       greatest(0, d.capacity - d.booked_meals);
@@ -150,11 +168,11 @@ begin
     upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
   insert into orders(
     order_code, service_date, customer_name, phone, delivery_address,
-    total_quantity, total_amount
+    total_quantity, total_amount, disposable_container
   )
   values (
     code, p_service_date, trim(p_customer_name), trim(p_phone),
-    nullif(trim(p_delivery_address), ''), qty, total
+    nullif(trim(p_delivery_address), ''), qty, total, p_disposable_container
   )
   returning * into o;
   for item in select * from jsonb_array_elements(p_items) loop
@@ -169,7 +187,7 @@ begin
   return jsonb_build_object('order_code', o.order_code, 'total_amount', o.total_amount);
 end;
 $$;
-grant execute on function public.place_meal_order(date, text, text, text, jsonb) to anon, authenticated;
+grant execute on function public.place_meal_order(date, text, text, text, jsonb, boolean) to anon, authenticated;
 
 create or replace function public.cancel_customer_order(p_order_code text, p_phone text)
 returns jsonb
@@ -252,6 +270,62 @@ begin
 end;
 $$;
 grant execute on function public.cancel_order_and_release(uuid) to authenticated;
+
+create or replace function public.set_service_day_holiday(
+  p_service_date date,
+  p_is_holiday boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  cancelled_order_count integer := 0;
+begin
+  if not is_kitchen_admin() then
+    raise exception 'Not authorized';
+  end if;
+  if p_service_date is null or p_is_holiday is null then
+    raise exception 'A service date and holiday choice are required.';
+  end if;
+
+  if p_is_holiday then
+    perform o.id
+    from public.orders o
+    where o.service_date = p_service_date and o.order_status = 'accepted'
+    order by o.id
+    for update;
+  end if;
+
+  insert into public.service_days(service_date, ordering_open, is_holiday)
+  values (p_service_date, false, p_is_holiday)
+  on conflict (service_date) do nothing;
+
+  perform 1 from public.service_days where service_date = p_service_date for update;
+
+  if p_is_holiday then
+    update public.orders
+    set order_status = 'cancelled'
+    where service_date = p_service_date and order_status = 'accepted';
+    get diagnostics cancelled_order_count = row_count;
+    update public.service_days
+    set is_holiday = true, ordering_open = false, booked_meals = 0
+    where service_date = p_service_date;
+  else
+    update public.service_days
+    set is_holiday = false, ordering_open = false
+    where service_date = p_service_date;
+  end if;
+
+  return jsonb_build_object(
+    'is_holiday', p_is_holiday,
+    'cancelled_orders', cancelled_order_count
+  );
+end;
+$$;
+revoke all on function public.set_service_day_holiday(date, boolean) from public;
+grant execute on function public.set_service_day_holiday(date, boolean) to authenticated;
 
 -- Create an admin user in Authentication > Users, then add that user with:
 -- insert into public.kitchen_admins(user_id)

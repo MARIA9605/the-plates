@@ -37,7 +37,12 @@
           >
             <span class="weekly-menu-date">{{ day.label }}</span>
             <span class="weekly-menu-status">{{ serviceDayStatus(day) }}</span>
-            @if (day.items.length > 0) {
+            @if (day.day?.is_holiday) {
+              <span class="weekly-dish-description">
+                We’re taking a holiday break on this date. No meals will be served. Thank you for
+                understanding!
+              </span>
+            } @else if (day.items.length > 0) {
               @for (item of day.items; track item.id) {
                 <span class="weekly-dish-name">{{ item.name }}</span>
                 <span class="weekly-dish-description">{{
@@ -86,6 +91,11 @@
         <div class="empty-state">Loading today’s menu…</div>
       } @else if (!customerDate) {
         <div class="empty-state">Choose a service date above to see the menu and order.</div>
+      } @else if (customerDay?.is_holiday) {
+        <div class="empty-state">
+          We’re taking a holiday break on this date, so no meals will be served. Thanks for your
+          understanding—we look forward to serving you soon!
+        </div>
       } @else if (menuItems.length === 0) {
         <div class="empty-state">No menu has been published for this date yet.</div>
       } @else {
@@ -223,10 +233,44 @@
         placeholder="House / building, area and landmark"
       ></textarea>
     </label>
+    <p class="muted container-note">
+      We use reusable, microwave-safe containers. Choose a disposable container below if you prefer
+      one.
+    </p>
+    <label class="container-choice-label">
+      Would you prefer a disposable container?
+      <span>Required — add ₹10 once per order if Yes</span>
+      <select name="disposable_container" [(ngModel)]="disposableContainerChoice" required>
+        <option value="" disabled>Select Yes or No</option>
+        <option value="yes">
+          Yes, use a disposable container (+{{ money(disposableContainerFee) }})
+        </option>
+        <option value="no">No, reusable container is fine</option>
+      </select>
+    </label>
+    <div class="checkout-price-summary">
+      <p>
+        <span>Plates subtotal</span><strong>{{ money(orderTotal) }}</strong>
+      </p>
+      @if (disposableContainerChoice === 'yes') {
+        <p>
+          <span>Disposable container</span><strong>{{ money(disposableContainerFee) }}</strong>
+        </p>
+      }
+      @if (disposableContainerChoice) {
+        <p class="checkout-price-total">
+          <span>Total</span><strong>{{ money(checkoutTotal) }}</strong>
+        </p>
+      }
+    </div>
     @if (checkoutError) {
       <div class="form-error" role="alert">{{ checkoutError }}</div>
     }
-    <button class="primary-button wide" type="submit" [disabled]="placingOrder">
+    <button
+      class="primary-button wide"
+      type="submit"
+      [disabled]="placingOrder || !disposableContainerChoice"
+    >
       {{ placingOrder ? 'Reserving…' : 'Place order' }}
     </button>
     <p class="fine-print">
@@ -254,6 +298,12 @@
             >{{ item.quantity }} × {{ item.name }}<small>{{ money(item.price) }} each</small></span
           >
           <strong>{{ money((item.quantity ?? 0) * item.price) }}</strong>
+        </div>
+      }
+      @if (confirmationHasDisposableContainer) {
+        <div class="receipt-row">
+          <span>Disposable container (per order)</span>
+          <strong>{{ money(disposableContainerFee) }}</strong>
         </div>
       }
     </div>
@@ -388,6 +438,31 @@
                 >
               </div>
             </div>
+            <div class="holiday-admin-control">
+              <div>
+                <strong>{{
+                  adminDay.is_holiday ? 'Marked as holiday' : 'Regular service date'
+                }}</strong>
+                <p>
+                  Marking a holiday cancels existing orders and releases their plates. Removing a
+                  holiday keeps ordering closed until you reopen it.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="secondary-button"
+                [disabled]="savingHoliday"
+                (click)="toggleHoliday()"
+              >
+                {{
+                  savingHoliday
+                    ? 'Saving…'
+                    : adminDay.is_holiday
+                      ? 'Remove holiday'
+                      : 'Mark as holiday'
+                }}
+              </button>
+            </div>
           }
           <form class="inline-form" (submit)="$event.preventDefault(); saveCapacity()">
             <label
@@ -399,8 +474,13 @@
                 [(ngModel)]="capacityValue"
             /></label>
             <label class="check-label"
-              ><input type="checkbox" name="orderingOpen" [(ngModel)]="orderingOpen" /> Open
-              ordering</label
+              ><input
+                type="checkbox"
+                name="orderingOpen"
+                [(ngModel)]="orderingOpen"
+                [disabled]="adminDay?.is_holiday ?? false"
+              />
+              Open ordering</label
             >
             <button class="secondary-button" type="submit" [disabled]="savingCapacity">
               {{ savingCapacity ? 'Saving…' : 'Save settings' }}
@@ -528,6 +608,9 @@
                     <span
                       >{{ item.quantity }} × {{ item.item_name }} ({{ money(item.unit_price) }})
                     </span>
+                  }
+                  @if (order.disposable_container) {
+                    <span>Disposable container: {{ money(disposableContainerFee) }}</span>
                   }
                 </p>
                 <div class="order-meta">
