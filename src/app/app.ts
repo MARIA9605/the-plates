@@ -35,7 +35,7 @@ interface ServiceDay {
   capacity: number;
   booked_meals: number;
   ordering_open: boolean;
-  is_holiday: boolean;
+  is_holiday?: boolean;
 }
 
 interface MenuItem {
@@ -550,7 +550,6 @@ export class App implements OnInit {
       service_date: this.adminDate,
       capacity: this.capacityValue,
       ordering_open: this.orderingOpen,
-      is_holiday: this.adminDay.is_holiday,
     };
     this.adminError = '';
     this.savingCapacity = true;
@@ -652,7 +651,6 @@ export class App implements OnInit {
           service_date: this.adminDate,
           capacity: this.adminDay?.capacity ?? this.capacityValue,
           ordering_open: this.adminDay?.ordering_open ?? this.orderingOpen,
-          is_holiday: this.adminDay?.is_holiday ?? false,
         };
         const { error: dayError } = await client.from('service_days').upsert(dayValues);
         if (dayError) throw dayError;
