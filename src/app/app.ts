@@ -17,6 +17,19 @@ function getSupabaseClient(): Promise<SupabaseClient> {
   return supabaseClientPromise;
 }
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 interface ServiceDay {
   service_date: string;
   capacity: number;
@@ -551,7 +564,7 @@ export class App implements OnInit {
       if (this.customerDate === this.adminDate) await this.loadCustomer(this.customerDate);
     } catch (error) {
       console.error(error);
-      this.adminError = error instanceof Error ? error.message : 'Could not save date settings.';
+      this.adminError = getErrorMessage(error, 'Could not save date settings.');
     } finally {
       this.savingCapacity = false;
       this.changeDetector.markForCheck();
@@ -600,8 +613,7 @@ export class App implements OnInit {
       await Promise.all(refreshes);
     } catch (error) {
       console.error(error);
-      this.adminError =
-        error instanceof Error ? error.message : 'Could not update the holiday setting.';
+      this.adminError = getErrorMessage(error, 'Could not update the holiday setting.');
     } finally {
       this.savingHoliday = false;
       this.changeDetector.markForCheck();
@@ -656,7 +668,7 @@ export class App implements OnInit {
       form.reset();
     } catch (error) {
       console.error(error);
-      this.adminError = error instanceof Error ? error.message : 'Could not add the menu item.';
+      this.adminError = getErrorMessage(error, 'Could not add the menu item.');
     } finally {
       this.savingItemId = '';
       this.changeDetector.markForCheck();
@@ -683,7 +695,7 @@ export class App implements OnInit {
       if (this.customerDate === this.adminDate) await this.loadCustomer(this.customerDate);
     } catch (error) {
       console.error(error);
-      this.adminError = error instanceof Error ? error.message : 'Could not save the menu item.';
+      this.adminError = getErrorMessage(error, 'Could not save the menu item.');
     } finally {
       this.savingItemId = '';
       this.changeDetector.markForCheck();
